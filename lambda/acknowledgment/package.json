@@ -1,0 +1,19 @@
+{
+  "name": "lingolocal-acknowledgment-lambda",
+  "version": "1.0.0",
+  "description": "Acknowledgment Lambda for LingoLocal - logs sensitivity alert acknowledgments with cultural metadata",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && node fix-layer-imports.js",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.400.0",
+    "@aws-sdk/lib-dynamodb": "^3.400.0",
+    "@types/aws-lambda": "^8.10.119"
+  },
+  "devDependencies": {
+    "typescript": "^5.1.6",
+    "@types/node": "^20.4.2"
+  }
+}

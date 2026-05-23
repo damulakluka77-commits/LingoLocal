@@ -1,0 +1,218 @@
+# Implementation Plan
+
+## Phase 1: Exploration and Root Cause Investigation
+
+- [x] 1. Write bug condition exploration test (BEFORE implementing fix)
+  - **Property 1: Bug Condition** - Translation Service Unavailable
+  - **CRITICAL**: This test MUST FAIL on unfixed code - failure confirms the bug exists
+  - **DO NOT attempt to fix the test or the code when it fails**
+  - **NOTE**: This test encodes the expected behavior - it will validate the fix when it passes after implementation
+  - **GOAL**: Surface counterexamples that demonstrate the bug exists and identify root cause
+  - **Scoped PBT Approach**: Test concrete failing cases with various language pairs and text inputs
+  - Test implementation details from Bug Condition in design:
+    - Submit translation request with valid text, sourceLanguage, and targetLanguage
+    - Assert that translation completes within 10 seconds (not 60+ seconds)
+    - Assert that translatedText is returned (not NULL or ERROR)
+    - Assert that total retry attempts do not exceed 3 (not 12-15)
+  - The test assertions should match the Expected Behavior Properties from design:
+    - Translation requests complete successfully within 5-10 seconds
+    - Maximum 3 frontend retries (no cascading retry logic)
+    - Clear error messages if failure occurs (not EmptyState)
+  - Run test on UNFIXED code
+  - **EXPECTED OUTCOME**: Test FAILS (this is correct - it proves the bug exists)
+  - Document counterexamples found to understand root cause:
+    - Bedrock invocation errors (AccessDeniedException, ResourceNotFoundException)
+    - Region mismatch between services
+    - Missing environment variables
+    - Lambda timeout after 30 seconds
+    - 12-15 retry attempts observed
+  - Mark task complete when test is written, run, and failure is documented
+  - _Requirements: 1.1, 1.2, 1.3, 2.1, 2.2, 2.3_
+
+- [x] 2. Investigate root cause through diagnostic tests
+  - **IMPORTANT**: Run these diagnostic tests on UNFIXED code to identify the specific root cause
+  - Create diagnostic test file: `lambda/translate/__tests__/diagnostics.test.ts`
+  - Test 1: Bedrock Model ARN accessibility
+    - Attempt to invoke Bedrock with current hardcoded ARN
+    - Log any AccessDeniedException or ResourceNotFoundException errors
+    - Document if ARN is inaccessible or account ID mismatch
+  - Test 2: Region configuration consistency
+    - Check AWS_REGION environment variable value
+    - Log region used by DynamoDBService (us-east-1 fallback)
+    - Log region used by BedrockService (eu-north-1 fallback)
+    - Document if region mismatch exists
+  - Test 3: Environment variable validation
+    - Check if AWS_REGION is set in Lambda environment
+    - Check if TRANSLATIONS_TABLE vs TRANSLATIONS_TABLE_NAME inconsistency exists
+    - Log all environment variables and their values
+    - Document missing or incorrect environment variables
+  - Test 4: IAM permissions verification
+    - Attempt Bedrock invocation and capture permission errors
+    - Log Lambda execution role ARN
+    - Document if bedrock:InvokeModel permission is insufficient
+  - Test 5: Timeout measurement
+    - Measure total execution time for translation request with retries
+    - Log time spent in each retry layer (frontend, API client, Bedrock service)
+    - Document if execution exceeds 30-second Lambda timeout
+  - Test 6: Retry count tracking
+    - Instrument code to count retry attempts across all layers
+    - Log retry attempts at frontend, API client, and Bedrock service levels
+    - Document total retry count (expected: 12-15 on unfixed code)
+  - **EXPECTED OUTCOME**: Identify 1-2 primary root causes from the 6 hypotheses
+  - Mark task complete when diagnostic tests are run and root cause is identified
+  - _Requirements: 1.1, 1.2, 1.3_
+
+## Phase 2: Preservation Testing (BEFORE implementing fix)
+
+- [x] 3. Write preservation property tests (observation-first methodology)
+  - **Property 2: Preservation** - Existing Features Remain Functional
+  - **IMPORTANT**: Follow observation-first methodology
+  - **NOTE**: These tests may not be fully executable on unfixed code if all translations fail, but document expected behavior
+  - Create preservation test file: `lambda/translate/__tests__/preservation.test.ts`
+  - Test 1: Caching preservation
+    - Observe: If a translation succeeds, second request with same input returns cached result
+    - Property: For all successful translations, cached responses return within milliseconds without Bedrock invocation
+    - Verify cache TTL is 1 hour (3600000 ms)
+  - Test 2: Offline queuing preservation
+    - Observe: When network is unavailable, requests are queued
+    - Property: For all offline scenarios, requests are queued and retried when connection restored
+    - Verify offline queue behavior unchanged
+  - Test 3: Rate limit handling preservation
+    - Observe: Rate limit errors (ThrottlingException) are handled separately
+    - Property: For all rate limit errors, requests are queued (not retried immediately)
+    - Verify rate limit errors don't trigger retry logic
+  - Test 4: Cultural analysis preservation
+    - Observe: Successful translations include cultural cards and sensitivity alerts
+    - Property: For all successful translations, cultural context and sensitivity data are returned
+    - Verify cultural analysis service is invoked and results included
+  - Test 5: PII detection preservation
+    - Observe: PII is detected in both original and translated text
+    - Property: For all translations with PII, detection, consent, and redaction work correctly
+    - Verify PII detection service behavior unchanged
+  - Test 6: DynamoDB storage preservation
+    - Observe: Successful translations are stored with 90-day TTL
+    - Property: For all successful translations, DynamoDB records have correct structure and TTL
+    - Verify storage format and TTL unchanged
+  - Run tests on UNFIXED code (if any successful translations exist)
+  - **EXPECTED OUTCOME**: Tests document expected preservation behavior (may not all pass on unfixed code)
+  - Mark task complete when tests are written and expected behavior is documented
+  - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6_
+
+## Phase 3: Implementation
+
+- [x] 4. Fix translation service unavailability
+
+  - [x] 4.1 Fix Bedrock service configuration
+    - File: `lambda/translate/services/bedrock.service.ts`
+    - Change 1: Update to Claude Haiku 4.5 model
+      - Replace hardcoded inference profile ARN with Claude Haiku 4.5 model ID
+      - Change from: `arn:aws:bedrock:eu-north-1:497248976034:inference-profile/eu.anthropic.claude-sonnet-4-5-20250929-v1:0`
+      - Change to: `anthropic.claude-haiku-4-5-20251001-v1:0`
+      - Add environment variable support: `process.env.BEDROCK_MODEL_ID || 'anthropic.claude-haiku-4-5-20251001-v1:0'`
+      - Note: Ensure model access is enabled in AWS Bedrock console for eu-north-1 region
+    - Change 2: Ensure region configuration is consistent
+      - Keep BedrockRuntimeClient region as `eu-north-1`
+      - Verify: `region: process.env.AWS_REGION || 'eu-north-1'`
+      - Update other AWS services (DynamoDB, etc.) to use `eu-north-1` as fallback
+      - Ensure consistent region usage across all AWS services (all should use `eu-north-1`)
+    - _Bug_Condition: isBugCondition(input) where input.text is valid, sourceLanguage and targetLanguage are specified, but translationResponse is NULL/ERROR with 12+ retry attempts_
+    - _Expected_Behavior: Translation requests complete successfully within 5-10 seconds with translatedText returned_
+    - _Preservation: Caching (1-hour TTL), offline queuing, rate limit handling, cultural analysis, PII detection remain unchanged_
+    - _Requirements: 1.1, 1.2, 1.3, 2.1, 2.2, 2.3_
+
+  - [x] 4.2 Update CDK stack configuration
+    - File: `infrastructure/lib/lingolocal-stack.ts`
+    - Change 1: Set AWS_REGION environment variable explicitly to eu-north-1
+      - In `createTranslationLambda` function, add to environment object
+      - Add: `AWS_REGION: 'eu-north-1'`
+      - Ensures Lambda uses eu-north-1 region for all AWS service clients
+    - Change 2: Fix environment variable naming consistency
+      - Verify `TRANSLATIONS_TABLE` vs `TRANSLATIONS_TABLE_NAME` consistency
+      - Update CDK to use `TRANSLATIONS_TABLE_NAME` if Lambda code expects it
+      - Or update Lambda code to use `TRANSLATIONS_TABLE` (check dynamodb.service.ts)
+    - Change 3: Increase Lambda timeout
+      - Change from: `timeout: cdk.Duration.seconds(30)`
+      - Change to: `timeout: cdk.Duration.seconds(60)`
+      - Provides buffer for Bedrock invocation with retries
+    - Change 4: Add BEDROCK_MODEL_ID environment variable (optional)
+      - Add: `BEDROCK_MODEL_ID: 'anthropic.claude-haiku-4-5-20251001-v1:0'`
+      - Allows model ID to be configured via CDK instead of hardcoded
+      - Note: Verify IAM policy allows bedrock:InvokeModel for this model ARN
+    - _Requirements: 2.1, 2.2, 2.3_
+
+  - [x] 4.3 Improve Lambda handler error logging and timeout handling
+    - File: `lambda/translate/index.ts`
+    - Change 1: Add environment variable validation at startup
+      - Validate AWS_REGION is set
+      - Validate TRANSLATIONS_TABLE or TRANSLATIONS_TABLE_NAME is set
+      - Log warning if environment variables are missing or using fallback values
+    - Change 2: Improve error logging for Bedrock failures
+      - Log Bedrock client configuration (region, model ID)
+      - Log Lambda execution role ARN
+      - Log full error stack trace and error code
+      - Include request ID for CloudWatch correlation
+    - Change 3: Add timeout handling
+      - Detect when Lambda is approaching timeout (e.g., 55 seconds of 60-second timeout)
+      - Return clear error message before timeout occurs
+      - Avoid silent failures that result in EmptyState on frontend
+    - Change 4: Improve error response structure
+      - Return specific error codes (BEDROCK_UNAVAILABLE, TIMEOUT, PERMISSION_DENIED)
+      - Include actionable error messages for frontend display
+      - Ensure errors don't result in EmptyState (frontend should show error message)
+    - _Requirements: 2.4, 2.5_
+
+  - [x] 4.4 Verify bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - Translation Requests Complete Successfully
+    - **IMPORTANT**: Re-run the SAME test from task 1 - do NOT write a new test
+    - The test from task 1 encodes the expected behavior
+    - When this test passes, it confirms the expected behavior is satisfied
+    - Run bug condition exploration test from step 1
+    - Verify translation requests complete within 5-10 seconds
+    - Verify translatedText is returned (not NULL or ERROR)
+    - Verify total retry attempts do not exceed 3
+    - Verify clear error messages if failure occurs (not EmptyState)
+    - **EXPECTED OUTCOME**: Test PASSES (confirms bug is fixed)
+    - _Requirements: 2.1, 2.2, 2.3, 2.4_
+
+  - [x] 4.5 Verify preservation tests still pass
+    - **Property 2: Preservation** - Existing Features Remain Functional
+    - **IMPORTANT**: Re-run the SAME tests from task 3 - do NOT write new tests
+    - Run preservation property tests from step 3
+    - Verify caching with 1-hour TTL still works
+    - Verify offline queuing still functions correctly
+    - Verify rate limit handling remains unchanged
+    - Verify cultural cards and sensitivity alerts are still returned
+    - Verify PII detection, consent, and redaction still work
+    - Verify DynamoDB storage with 90-day TTL is preserved
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions)
+    - Confirm all tests still pass after fix (no regressions)
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6_
+
+## Phase 4: Deployment and Validation
+
+- [x] 5. Deploy infrastructure changes
+  - Deploy CDK stack with updated Lambda configuration
+  - Run: `cd infrastructure && npm run cdk deploy`
+  - Verify Lambda environment variables are set correctly in AWS Console
+  - Verify Lambda timeout is increased to 60 seconds
+  - Verify IAM permissions include bedrock:InvokeModel
+  - Monitor CloudWatch logs during deployment
+  - _Requirements: 2.1, 2.2, 2.3_
+
+- [x] 6. Run integration tests in deployed environment
+  - Test translation requests from frontend to deployed Lambda
+  - Verify translations complete within 5-10 seconds
+  - Verify no 12-15 retry attempts occur
+  - Verify clear error messages if failures occur
+  - Monitor CloudWatch logs for Bedrock invocation success
+  - Verify no region mismatch errors in logs
+  - Verify no environment variable warnings in logs
+  - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5_
+
+- [ ] 7. Checkpoint - Ensure all tests pass
+  - Ensure all property-based tests pass (bug condition and preservation)
+  - Ensure all diagnostic tests show root cause is resolved
+  - Ensure integration tests pass in deployed environment
+  - Verify no regressions in existing functionality
+  - Ask the user if questions arise or if additional testing is needed
+  - _Requirements: All (1.1-3.6)_

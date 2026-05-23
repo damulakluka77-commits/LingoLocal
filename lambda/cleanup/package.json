@@ -1,0 +1,19 @@
+{
+  "name": "lingolocal-cleanup-lambda",
+  "version": "1.0.0",
+  "description": "Cleanup Lambda for expired translations - optimized for cold starts",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "package": "npm run build && npm prune --production"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "@aws-sdk/util-dynamodb": "^3.600.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}

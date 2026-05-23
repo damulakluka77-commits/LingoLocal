@@ -1,0 +1,19 @@
+{
+  "name": "lingolocal-feedback-lambda",
+  "version": "1.0.0",
+  "description": "Feedback Lambda for LingoLocal",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.145",
+    "@types/node": "^20.19.33",
+    "typescript": "^5.0.0"
+  }
+}

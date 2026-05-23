@@ -1,0 +1,14 @@
+{
+  "name": "lingolocal-shared-utils-layer",
+  "version": "1.0.0",
+  "description": "Shared utilities Lambda Layer for LingoLocal",
+  "main": "logger.js",
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf *.js *.d.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}
